@@ -36,8 +36,46 @@ GIT_BIN = Path(r"C:\Program Files\Git\usr\bin")
 TRIGGER_AT = "16:30"          # local (PL) time: if the daily from the GitHub schedule has not started by then, start it by hand
 
 
+_RECENT: list[str] = []      # ostatnie wiersze logu: trafiają do alarmu
+
+
 def log(msg: str) -> None:
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+    _RECENT.append(f"[{datetime.now():%H:%M:%S}] {msg}")
+    del _RECENT[:-8]
+
+
+def ntfy(title: str, text: str) -> None:
+    """Powiadomienie na telefon przez ntfy.sh (temat w .env: NTFY_TOPIC). Brak tematu albo błąd sieci = cisza."""
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        return
+    try:
+        import urllib.request
+        req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=text[:500].encode("utf-8"), method="POST",
+                                     headers={"Title": title.encode("ascii", "ignore").decode(),
+                                              "Priority": "high", "Tags": "warning", "User-Agent": "alarm-dnia"})
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def alarm(rc: int, exc: str = "") -> None:
+    """Awaria (kod 1 albo wyjątek): zapis data/auto/ALARM.json, który wypatruje sesja Claude (Monitor).
+    Ten sam powód nie zapisuje się drugi raz (harmonogram wraca co 15 min), więc nie ma powtórnych alarmów."""
+    try:
+        reason = exc or next((m for m in reversed(_RECENT) if any(k in m for k in ("BŁĄD", "UWAGA", "nie ruszam", "kod "))), "")
+        day = next((m.split("dzień ")[1].split()[0] for m in reversed(_RECENT) if "dzień 20" in m), "")
+        key = f"{day}|{reason[11:]}"      # bez godziny z początku wiersza
+        path = ROOT / "data" / "auto" / "ALARM.json"
+        old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if old.get("klucz") == key:
+            return
+        path.write_text(json.dumps({"klucz": key, "czas": datetime.now().isoformat(timespec="seconds"), "dzien": day,
+                                    "kod": rc, "powod": reason, "log": _RECENT}, ensure_ascii=False, indent=1), encoding="utf-8")
+        ntfy("Paralaksa: awaria dnia", f"{day}: {reason[11:]}")
+    except Exception:  # noqa: BLE001 - alarm nie może sam wywrócić automatu
+        pass
 
 
 def load_env() -> None:
@@ -53,7 +91,11 @@ def load_env() -> None:
     os.environ["PYTHONIOENCODING"] = "utf-8"
 
 
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # Windows: child console programs must not flash a window (steals focus from games)
+
+
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    kw.setdefault("creationflags", NO_WINDOW)
     return subprocess.run(cmd, cwd=ROOT, **kw)
 
 
@@ -185,7 +227,8 @@ def pid_alive(pid: str) -> bool:
     """A lock left by a killed run (reboot, sleep, closed window) must not block the next scheduled run for hours."""
     if not pid.isdigit():
         return False
-    p = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True)
+    p = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                       creationflags=NO_WINDOW)
     return f'"{pid}"' in p.stdout
 
 
@@ -279,4 +322,17 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    if sys.stdout is None or sys.stderr is None:    # pythonw (harmonogram, bez okna): log do pliku
+        _log = open(ROOT / "data" / "logi" / "dzien_auto.log", "a", encoding="utf-8", buffering=1)   # (stary auto.log jest w UTF-16 po `*>>`)
+        sys.stdout = sys.stdout or _log
+        sys.stderr = sys.stderr or _log
+    try:
+        _rc = main(sys.argv[1:])
+    except BaseException as _e:  # noqa: BLE001 - nieprzechwycony wyjątek też ma dać znać
+        import traceback
+        traceback.print_exc()
+        alarm(1, f"wyjątek: {type(_e).__name__}: {_e}")
+        raise
+    if _rc == 1 and "--sucho" not in sys.argv:
+        alarm(1)
+    sys.exit(_rc)

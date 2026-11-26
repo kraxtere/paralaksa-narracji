@@ -1,3 +1,13 @@
+# Automat dnia: alarm przy awarii i powiadomienie ntfy — 2026-11-26
+
+- `scripts/dzien_auto.py`: przy kodzie 1 albo nieprzechwyconym wyjątku zapisuje `data/auto/ALARM.json` (dzień, powód, ostatnie wiersze logu; ten sam powód nie powtarza się mimo uruchomień co 15 min) i wysyła krótkie powiadomienie na telefon przez ntfy.sh. Temat w `.env` (`NTFY_TOPIC`, brak = bez powiadomień).
+- Przyczyna dzisiejszej awarii: uszkodzone (same zera) pliki `data/widok/streszczenia/*.json` psuły `streszczenia.py`; odzyskane z opublikowanej strony (`/v2/streszczenia/`).
+
+# Automat dnia: bez okna konsoli — 2026-11-13
+
+- Zadanie `Paralaksa-dzien-auto` uruchamia teraz `.venv\Scripts\pythonw.exe scripts\dzien_auto.py` zamiast ukrytego `powershell.exe`: PowerShell mimo `-WindowStyle Hidden` na chwilę tworzył okno konsoli i zabierał fokus (wyrzucało z pełnoekranowych gier co 15 min).
+- `dzien_auto.py`: pod `pythonw` (brak stdout) log idzie do `data/logi/dzien_auto.log` (UTF-8; stary `data/auto/auto.log` po `*>>` jest w UTF-16), wszystkie podprocesy (`gh`, `tasklist`, `dzien.py`) z `CREATE_NO_WINDOW`.
+
 # Streszczenia: luźniejsza walidacja długości — 2026-11-09
 
 - `scripts/v2/streszczenia.py`: zdań nie liczymy już jako powodu do ponowienia (prompt dalej prosi o 3–5). Twardo 2–12 zdań (lead najwyżej 5); ponowienie gotowej odpowiedzi kosztowało więcej tokenów niż dłuższe streszczenie. Cytaty dalej maks. 15 słów. Decyzja właściciela.
